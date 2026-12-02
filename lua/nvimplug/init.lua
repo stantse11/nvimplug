@@ -1,5 +1,8 @@
 local M = {}
 
+local connections = {}
+local attachments = {}
+
 local function is_cell_marker(line)
     -- ^   = start of string
     -- %s* = zero or more whitespace characters
@@ -38,15 +41,86 @@ local function get_current_cell(bufnr, row)
     }
 end
 
+-- give as little reason as possible to have multiple websocket connections
+-- try to only have one websocat instance globally, at least only one for the same endpoint
+-- maybe can have multiple for different endpoints, but try not to have multiple for the same endpoint
 function M.setup(opts)
-    require("nvimplug.installer").setup()
-    vim.notify("notify")
+    -- require("nvimplug.installer").setup()
+    --
+
+    vim.api.nvim_create_user_command("BriesConnect", function(args)
+        -- use vim.ui.select for list of saved defaults
+        local input_callback = function (socket)
+            if not socket or socket == "" then
+                print("input cancelled")
+            end
+            -- validate input
+
+            local on_exit = function(obj)
+              print(obj.code)
+              print(obj.signal)
+              print(obj.stdout)
+              print(obj.stderr)
+            end
+
+            local on_stdout = function(err, data)
+                print("received stuff from websocat")
+            end
+
+            local connection = vim.system(
+                {'websocat', 'ws://' .. socket .. '/ws'},
+                { stdin = true, stdout = on_stdout },
+                on_exit
+            )
+            -- error check if connection succeeded
+            connections[socket] = connection
+            print("Successfully connected to socket " .. socket)
+        end
+
+        vim.ui.input({
+            prompt = "Bries websocket address: ",
+            default = "127.0.0.1:3000"
+        }, input_callback)
+    end, {})
 
     -- select an nvim buffer and connect to a bries server
     vim.api.nvim_create_user_command("BriesAttach", function(args)
-        print("Mode: ", vim.fn.mode())
-        print("start pos: ", vim.fn.getpos("'>"))
-        print("end pos: ", vim.fn.getpos("'<"))
+
+        print("current connections:")
+        for k, v in pairs(connections) do
+            print(k, v)
+        end
+
+        local select_callback = function(selection)
+            if selection == nil then
+                print("selection aborted")
+            else
+                print("selected " .. selection)
+                -- set up run commands, keybinds etc only then? call an autocmd and let the user specify the binds
+            end
+        end
+
+        local options = {}
+        for k, _ in pairs(connections) do
+            table.insert(options, k)
+        end
+
+        vim.ui.select(options, {
+          prompt = 'Select connection to attach to:',
+          format_item = function(item)
+            return ('I choose %s!'):format(item)
+          end,
+          preview_item = function(item)
+            local lines = { 'This is ' .. vim.inspect(item) }
+            local buf = vim.api.nvim_create_buf(false, true)
+            vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+            vim.bo[buf].bufhidden = 'wipe'
+            return { buf = buf }
+          end,
+        }, select_callback)
+        -- print("Mode: ", vim.fn.mode())
+        -- print("start pos: ", vim.fn.getpos("'>"))
+        -- print("end pos: ", vim.fn.getpos("'<"))
 
         local buf = vim.api.nvim_get_current_buf()
         print("attaching to:", buf)
@@ -102,6 +176,8 @@ function M.setup(opts)
         })
 
         print("result:", result)
+
+
     end, {})
 
     vim.api.nvim_create_user_command("BriesRunCell", function(args)
